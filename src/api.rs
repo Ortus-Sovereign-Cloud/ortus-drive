@@ -317,6 +317,10 @@ async fn start_upload(request: &Request, instance: &Arc<Instance>) -> Result<Res
     if !store::fits(s, &owner, input.size + pending_bytes).await? {
         return Err(drive_error(DriveError::OverQuota));
     }
+    // The workspace's storage, every app's together (its plan).
+    if !ortus_core::plans::storage_fits(instance, input.size + pending_bytes).await {
+        return Err(ortus_core::plans::storage_full_error(&instance.limits()));
+    }
     let id = format!("u{}", ortus_core::auth::random_hex(16));
     let parts = (input.size + MAX_PART as i64 - 1) / MAX_PART as i64;
     s.execute(

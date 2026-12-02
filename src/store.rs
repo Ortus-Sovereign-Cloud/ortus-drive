@@ -413,6 +413,19 @@ pub async fn used(store: &dyn AsyncStore, owner_id: &str) -> StoreResult<i64> {
         .unwrap_or(0))
 }
 
+/// Bytes of every file's every version (the workspace's drive, for its plan).
+pub async fn stored_bytes(store: &dyn AsyncStore) -> StoreResult<i64> {
+    Ok(store
+        .query(
+            "SELECT CAST(COALESCE(SUM(size), 0) AS BIGINT) FROM drive_versions",
+            &[],
+        )
+        .await?
+        .first()
+        .and_then(|r| r.int(0))
+        .unwrap_or(0))
+}
+
 /// The account's quota in bytes, if it has one.
 pub async fn quota(store: &dyn AsyncStore, owner_id: &str) -> StoreResult<Option<i64>> {
     ortus_core::people::quota(store, owner_id).await

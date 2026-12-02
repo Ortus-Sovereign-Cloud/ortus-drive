@@ -30,6 +30,17 @@ pub const SWEEP_JOB: &str = "drive.sweep";
 pub struct Drive;
 
 impl App for Drive {
+    fn stored_bytes<'a>(
+        &'a self,
+        instance: &'a Instance,
+    ) -> ortus_core::storage::BoxFuture<'a, i64> {
+        Box::pin(async move {
+            store::stored_bytes(instance.store.as_ref())
+                .await
+                .unwrap_or(0)
+        })
+    }
+
     fn info(&self) -> AppInfo {
         AppInfo {
             id: "drive",
