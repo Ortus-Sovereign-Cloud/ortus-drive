@@ -124,6 +124,11 @@ fn folders_files_versions_and_trash() {
             moved.id,
             block_on(store::recent(s, &olena, 10)).unwrap()[0].id
         );
+        // The start page (core's Today) shows it as opened lately.
+        let today = block_on(ortus_drive::today::today(&instance, &olena, 0)).unwrap();
+        assert_eq!("agreement.docx", today.recent[0].title, "{name}");
+        assert_eq!(format!("/drive?file={}", moved.id), today.recent[0].path);
+        assert_eq!("file", today.recent[0].kind);
 
         // Trash: the folder and what is in it; back again; then for good.
         block_on(store::trash(s, &emergency)).unwrap();

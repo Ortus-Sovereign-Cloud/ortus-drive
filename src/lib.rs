@@ -11,6 +11,7 @@ pub mod restore;
 pub mod service;
 pub mod share;
 pub mod store;
+pub mod today;
 
 use std::sync::Arc;
 
@@ -52,6 +53,15 @@ impl App for Drive {
 
     fn migrations(&self) -> &'static [Migration] {
         store::MIGRATIONS
+    }
+
+    fn today<'a>(
+        &'a self,
+        instance: &'a Instance,
+        user: &'a str,
+        now: i64,
+    ) -> BoxFuture<'a, Result<ortus_core::today::Today, String>> {
+        Box::pin(today::today(instance, user, now))
     }
 
     fn web_file(&self, path: &str) -> Option<std::borrow::Cow<'static, [u8]>> {
