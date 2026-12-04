@@ -555,3 +555,95 @@ fn search_finds_files_by_name_and_text_for_whoever_may_see_them() {
         assert_eq!(vec!["Shelters"], find(&marek, "shelters"), "{name}");
     }
 }
+
+#[test]
+fn a_quiet_share_tells_nobody_and_folders_count_their_items() {
+    for (name, instance, _keep) in common::installations() {
+        let app = || TestClient::new(ortus_core::app(Arc::clone(&instance)));
+        let olena = Client {
+            inner: app(),
+            token: signed_in(&instance, "olena@ministry.example", Role::Member),
+        };
+        let marek = Client {
+            inner: app(),
+            token: signed_in(&instance, "marek@ministry.example", Role::Member),
+        };
+        let (_, folder) = olena.json("POST", "/drive/folders", Some(json!({"name": "Bridges"})));
+        let folder = folder["id"].as_str().unwrap().to_string();
+        olena.json(
+            "POST",
+            "/drive/folders",
+            Some(json!({"parent": folder, "name": "Photos"})),
+        );
+        let a = upload(&olena, &folder, "north.txt", "text/plain", b"north span");
+        upload(&olena, &folder, "south.txt", "text/plain", b"south span");
+
+        // A folder carries how many items are in it, not counting the
+        // trash; a file carries none.
+        let (_, root) = olena.json("GET", "/drive/items", None);
+        let listed = root["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == json!(folder))
+            .unwrap()
+            .clone();
+        assert_eq!(json!(3), listed["count"], "{name}: {root}");
+        olena.json("DELETE", &format!("/drive/items/{a}"), None);
+        let (_, inside) = olena.json("GET", &format!("/drive/items?parent={folder}"), None);
+        let photos = &inside["items"][0];
+        assert_eq!(json!("Photos"), photos["name"], "{name}: {inside}");
+        assert_eq!(json!(0), photos["count"], "{name}: an empty folder");
+        assert_eq!(Value::Null, inside["items"][1]["count"], "{name}: a file");
+        let (_, one) = olena.json("GET", &format!("/drive/items/{folder}"), None);
+        assert_eq!(json!(2), one["count"], "{name}: {one}");
+
+        // Shared with notify false: Marek is not told, yet has it.
+        let (status, shares) = olena.json(
+            "POST",
+            &format!("/drive/items/{folder}/shares"),
+            Some(json!({"email": "marek@ministry.example", "role": "view", "notify": false})),
+        );
+        assert_eq!(200, status, "{name}: {shares}");
+        let (_, notes) = marek.json("GET", "/notifications", None);
+        assert_eq!(json!([]), notes["items"], "{name}: {notes}");
+        let (_, shared) = marek.json("GET", "/drive/shared", None);
+        assert_eq!(json!("Bridges"), shared["items"][0]["name"], "{name}");
+        assert_eq!(json!(2), shared["items"][0]["count"], "{name}: {shared}");
+
+        // Sharing again changes the role, still quietly.
+        let (_, shares) = olena.json(
+            "POST",
+            &format!("/drive/items/{folder}/shares"),
+            Some(json!({"email": "marek@ministry.example", "role": "edit", "notify": false})),
+        );
+        assert_eq!(
+            json!("edit"),
+            shares["people"][1]["role"],
+            "{name}: {shares}"
+        );
+        assert_eq!(2, shares["people"].as_array().unwrap().len(), "{name}");
+        let (_, notes) = marek.json("GET", "/notifications", None);
+        assert_eq!(json!([]), notes["items"], "{name}: {notes}");
+
+        // Left out, notify is on: he hears of the next one.
+        let (_, other) = olena.json("POST", "/drive/folders", Some(json!({"name": "Tunnels"})));
+        let other = other["id"].as_str().unwrap().to_string();
+        olena.json(
+            "POST",
+            &format!("/drive/items/{other}/shares"),
+            Some(json!({"email": "marek@ministry.example"})),
+        );
+        let (_, notes) = marek.json("GET", "/notifications", None);
+        assert_eq!(
+            json!("Tunnels"),
+            notes["items"][0]["args"]["what"],
+            "{name}: {notes}"
+        );
+        assert_eq!(
+            1,
+            notes["items"].as_array().unwrap().len(),
+            "{name}: {notes}"
+        );
+    }
+}

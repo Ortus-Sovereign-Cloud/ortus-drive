@@ -153,10 +153,33 @@ async fn items_json(
         .flat_map(|i| [i.owner_id.as_str(), i.modified_by.as_str()])
         .collect();
     let people = names(instance, &ids).await;
-    items
+    let mut out: Vec<Value> = items
         .iter()
         .map(|i| item_json(i, role, &people, me))
-        .collect()
+        .collect();
+    counted(instance, &mut out, items).await;
+    out
+}
+
+/// A folder's item count (what is directly in it, not trashed), as
+/// "count" on its JSON; files are left as they are.
+pub(crate) async fn counted(instance: &Instance, out: &mut [Value], items: &[Item]) {
+    let folders: Vec<String> = items
+        .iter()
+        .filter(|i| i.is_folder())
+        .map(|i| i.id.clone())
+        .collect();
+    if folders.is_empty() {
+        return;
+    }
+    let counts = store::child_counts(instance.store.as_ref(), &folders)
+        .await
+        .unwrap_or_default();
+    for (v, item) in out.iter_mut().zip(items) {
+        if item.is_folder() {
+            v["count"] = json!(counts.get(&item.id).copied().unwrap_or(0));
+        }
+    }
 }
 
 /// Each item's sharing in short, for the list.

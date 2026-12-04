@@ -1,16 +1,31 @@
 // A file opened (board WebFilePreview): its preview (images, PDF drawn by
 // pdf.js, the text of documents), its versions, sending it by mail, and
 // the share dialog with people, groups and the link.
-import { ApiError, LitElement, LocalizeController, call, controls, css, customElement, html, nothing, state } from "ortus-kit";
-import { badge, go, sizeText, whenText, type Item } from "./drive.js";
+import { ApiError, LitElement, LocalizeController, call, controls, css, customElement, html, nothing, repeat, state } from "ortus-kit";
+import { badge, chevron, go, sizeText, whenText, type Item } from "./drive.js";
 import { t } from "./i18n.js";
 
 interface Shares {
   people: { share?: string; name: string; email: string; role: string; you?: boolean }[];
-  groups: { share: string; name: string; role: string }[];
+  groups: { share: string; group: string; name: string; role: string }[];
   outside: { share: string; email: string; url: string; expiresAt: number | null; opened: number }[];
   link: { share: string; url: string; expiresAt: number | null; password: boolean; noDownload: boolean; opened: number } | null;
   label: string | null;
+}
+
+/** Someone or a group to share with, as the suggestions show them. */
+type Suggestion = { kind: "person"; name: string; email: string } | { kind: "group"; id: string; name: string; members: number };
+
+const ROLES: [string, "canView" | "canComment" | "canEdit"][] = [
+  ["view", "canView"],
+  ["comment", "canComment"],
+  ["edit", "canEdit"],
+];
+
+/** Up to two letters for an avatar. */
+function initials(name: string): string {
+  const words = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+  return ((words[0]?.[0] ?? "") + (words[1]?.[0] ?? words[0]?.[1] ?? "")).toUpperCase();
 }
 
 interface Version {
@@ -132,26 +147,49 @@ export class OrtusDriveFile extends LitElement {
         color: var(--ortus-text-2);
       }
       dialog {
-        inline-size: min(560px, 94vw);
+        inline-size: min(600px, calc(100vw - 32px));
         max-inline-size: calc(100vw - 16px);
+        max-block-size: calc(100vh - 32px);
         box-sizing: border-box;
         padding: 0;
-        border-radius: 22px;
-        border: 1px solid var(--ortus-line-strong);
-        background: var(--ortus-surface);
+        border-radius: 20px;
+        border: 1px solid var(--ortus-glass-line);
+        background: var(--ortus-glass-strong);
+        box-shadow: var(--ortus-glass-shadow);
+        backdrop-filter: blur(20px);
         color: var(--ortus-text);
       }
       dialog::backdrop {
-        background: rgb(0 0 0 / 0.55);
+        background: rgb(5 6 10 / 0.6);
       }
       form {
         display: grid;
         gap: 16px;
-        padding: 28px;
+        padding: 22px;
+      }
+      form > * {
+        min-inline-size: 0;
       }
       form h2 {
         margin: 0;
-        font-size: 20px;
+        font-size: 18px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .finder {
+        position: relative;
+        display: grid;
+        gap: 6px;
+      }
+      .finder > label {
+        margin: 0;
+        font-size: 13px;
+        color: var(--ortus-text-2);
       }
       .add {
         display: flex;
@@ -159,121 +197,333 @@ export class OrtusDriveFile extends LitElement {
       }
       .add input {
         flex: 1;
+        min-inline-size: 0;
+        background: var(--ortus-field);
+      }
+      .add input[aria-expanded="true"] {
+        border-color: var(--ortus-accent);
+      }
+      [role="listbox"] {
+        position: absolute;
+        inset-block-start: 100%;
+        inset-inline: 0;
+        z-index: 4;
+        margin: 4px 0 0;
+        padding: 6px;
+        list-style: none;
+        display: grid;
+        gap: 2px;
+        border-radius: 12px;
+        border: 1px solid var(--ortus-line-strong);
+        background: var(--ortus-surface-raised);
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+      }
+      [role="option"] {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-block-size: 44px;
+        padding-block: 4px;
+        padding-inline: 10px;
+        box-sizing: border-box;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      [role="option"]:hover {
+        background: var(--ortus-hover);
+      }
+      [role="option"][aria-selected="true"] {
+        background: var(--ortus-accent-soft);
+        outline: 1px solid var(--ortus-accent);
+        outline-offset: -1px;
+      }
+      [role="option"] > span:not(.avatar) {
+        flex: 1;
+        min-inline-size: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      [role="option"] small {
+        flex: none;
+        font-size: 12px;
+        color: var(--ortus-text-3);
       }
       ul {
         margin: 0;
         padding: 0;
         list-style: none;
         display: grid;
-        gap: 12px;
+        gap: 4px;
       }
       li.person {
         display: flex;
         align-items: center;
-        gap: 14px;
+        gap: 12px;
+        min-block-size: 52px;
       }
       li.person > span:not(.avatar) {
         flex: 1;
         min-inline-size: 0;
       }
-      form > * {
-        min-inline-size: 0;
-      }
-      .add input {
-        min-inline-size: 0;
-      }
-      .add select {
-        inline-size: 140px;
-        flex: none;
-      }
-      label.field {
-        display: grid;
-        gap: 6px;
-        font-size: 13px;
-        color: var(--ortus-text-2);
+      li.person > span > span {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       li.person small {
         display: block;
+        font-size: 12px;
         color: var(--ortus-text-3);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      li.person small.outside {
+        color: var(--ortus-orange);
+      }
+      li.person > span.no-remove {
+        flex: none;
+      }
+      li.person > span.fixed {
+        flex: none;
+        box-sizing: border-box;
+        inline-size: 140px;
+        padding-inline: 11px;
+        font-size: 13px;
+        color: var(--ortus-text-2);
+      }
+      li.person > span.no-remove {
+        inline-size: 36px;
       }
       .avatar {
         flex: none;
         display: grid;
         place-items: center;
-        inline-size: 40px;
+        inline-size: 36px;
+        block-size: 36px;
+        border-radius: 50%;
+        background: #2b3352;
+        color: #dfe5ff;
+        font-weight: 600;
+        font-size: 13px;
+      }
+      .avatar.owner {
+        background: #16302d;
+        color: #a6efe7;
+      }
+      .avatar.group {
+        border-radius: 10px;
+        background: #16302d;
+        color: #a6efe7;
+      }
+      .avatar.outside {
+        background: #3a2a1c;
+        color: #ffd2a8;
+      }
+      [role="option"] .avatar {
+        inline-size: 28px;
+        block-size: 28px;
+        font-size: 11px;
+      }
+      select.input,
+      .options input,
+      .advanced select {
+        box-sizing: border-box;
         block-size: 40px;
-        border-radius: 12px;
-        background: #a5b4ff;
-        color: #0a0b10;
-        font-weight: 700;
+        padding-inline: 10px;
+        border-radius: 10px;
+        border: 1px solid var(--ortus-line-input);
+        background-color: var(--ortus-field);
+        color: var(--ortus-text);
+        font: inherit;
         font-size: 14px;
+      }
+      li.person select {
+        flex: none;
+        inline-size: 140px;
+      }
+      .remove {
+        flex: none;
+        display: grid;
+        place-items: center;
+        inline-size: 36px;
+        block-size: 36px;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--ortus-text-3);
+        font: inherit;
+        font-size: 18px;
+        cursor: pointer;
+      }
+      .remove:hover {
+        background: var(--ortus-hover);
+        color: var(--ortus-text);
       }
       .linkbox {
         display: grid;
-        gap: 14px;
-        padding: 20px;
-        border-radius: 16px;
+        gap: 12px;
+        padding: 14px;
+        border-radius: 14px;
         border: 1px solid var(--ortus-line);
+        background: var(--ortus-surface);
+      }
+      .linkbox > * {
+        min-inline-size: 0;
       }
       .linkbox .head {
         display: flex;
-        justify-content: space-between;
         align-items: center;
+        gap: 12px;
       }
-      .anyone {
-        padding-block: 2px;
-        padding-inline: 8px;
-        border-radius: 6px;
-        background: color-mix(in srgb, var(--ortus-orange) 18%, transparent);
-        color: var(--ortus-orange);
-        font-size: 13px;
+      .linkbox .head h3 {
+        flex: 1;
+      }
+      input[role="switch"] {
+        appearance: none;
+        -webkit-appearance: none;
+        position: relative;
+        flex: none;
+        inline-size: 40px;
+        block-size: 22px;
+        margin: 0;
+        border-radius: 11px;
+        border: 1px solid var(--ortus-line-input);
+        background: var(--ortus-field);
+        cursor: pointer;
+        transition: background calc(150ms * var(--ortus-motion, 1));
+      }
+      input[role="switch"]::before {
+        content: "";
+        position: absolute;
+        inset-block-start: 2px;
+        inset-inline-start: 2px;
+        inline-size: 16px;
+        block-size: 16px;
+        border-radius: 50%;
+        background: var(--ortus-text-3);
+        transition: inset-inline-start calc(150ms * var(--ortus-motion, 1));
+      }
+      input[role="switch"]:checked {
+        border-color: var(--ortus-accent);
+        background: var(--ortus-accent);
+      }
+      input[role="switch"]:checked::before {
+        inset-inline-start: 20px;
+        background: var(--ortus-bg);
+      }
+      input[role="switch"]:focus-visible {
+        outline: 2px solid var(--ortus-accent);
+        outline-offset: 2px;
+      }
+      label.switch {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        min-block-size: 44px;
+        font-size: 14px;
+        color: var(--ortus-text);
+        cursor: pointer;
       }
       .url {
         display: flex;
         gap: 8px;
         align-items: center;
-        padding: 6px;
-        padding-inline-start: 14px;
-        border-radius: 12px;
-        border: 1px solid var(--ortus-line-strong);
+        min-inline-size: 0;
         font-family: var(--ortus-mono, monospace);
         color: var(--ortus-accent);
         font-size: 13px;
       }
       .url span {
         flex: 1;
+        min-inline-size: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
       .options {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 10px;
+        min-inline-size: 0;
       }
-      .options label {
+      .options label,
+      label.field {
         display: grid;
-        gap: 4px;
-        padding: 12px;
-        border-radius: 12px;
-        border: 1px solid var(--ortus-line);
+        gap: 6px;
+        margin: 0;
+        min-inline-size: 0;
         font-size: 13px;
-        color: var(--ortus-text-3);
+        color: var(--ortus-text-2);
       }
       .options input {
-        font: inherit;
-        color: var(--ortus-text);
-        background: transparent;
-        border: 0;
-        padding: 0;
+        inline-size: 100%;
+        min-inline-size: 0;
+      }
+      .note {
+        margin: 0;
+        font-size: 12px;
+        color: var(--ortus-text-3);
+      }
+      details.advanced {
+        border-radius: 14px;
+        border: 1px solid var(--ortus-line);
+      }
+      details.advanced summary {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        list-style: none;
+        min-block-size: 44px;
+        padding-inline: 14px;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--ortus-text-2);
+        cursor: pointer;
+      }
+      details.advanced summary::-webkit-details-marker {
+        display: none;
+      }
+      details.advanced summary svg {
+        transition: transform calc(150ms * var(--ortus-motion, 1));
+      }
+      details.advanced[open] summary svg {
+        transform: rotate(90deg);
+      }
+      details.advanced[open] summary svg.rtl {
+        transform: rotate(-90deg);
+      }
+      details.advanced summary:focus-visible {
+        outline: 2px solid var(--ortus-accent);
+        outline-offset: 2px;
+        border-radius: 14px;
+      }
+      details.advanced .inside {
+        display: grid;
+        gap: 12px;
+        padding: 0 14px 14px;
       }
       .foot {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
+        gap: 10px;
       }
       .foot small {
         color: var(--ortus-text-3);
+      }
+      .foot .button {
+        block-size: 44px;
+        font-size: 14px;
+      }
+      .foot .check {
+        flex: 1;
       }
       .error {
         margin: 0;
@@ -284,41 +534,22 @@ export class OrtusDriveFile extends LitElement {
         display: flex;
         gap: 10px;
         align-items: center;
+        margin: 0;
+        min-block-size: 44px;
         font-size: 14px;
+        color: var(--ortus-text);
+        cursor: pointer;
       }
       .check input {
         flex: none;
-        inline-size: 18px;
-        block-size: 18px;
+        inline-size: 20px;
+        block-size: 20px;
         margin: 0;
       }
-      .url span {
-        min-inline-size: 0;
-      }
-      .linkbox > *,
-      .url,
-      .options {
-        min-inline-size: 0;
-      }
-      .options {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-      }
-      select.input {
-        block-size: 44px;
-        padding-inline: 12px;
-        border-radius: 12px;
-        border: 1px solid var(--ortus-line-strong);
-        background: var(--ortus-surface-2);
-        color: var(--ortus-text);
-        font: inherit;
-        font-size: 14px;
-      }
-      .options label {
-        min-inline-size: 0;
-      }
-      .options input {
-        min-inline-size: 0;
-        inline-size: 100%;
+      .copied {
+        margin: 0;
+        font-size: 13px;
+        color: var(--ortus-teal);
       }
       /* A phone: the header's buttons wrap under the name, the page fills
          the width, the share dialog stacks. */
@@ -364,26 +595,36 @@ export class OrtusDriveFile extends LitElement {
         form {
           padding: 16px;
         }
-        .add {
-          flex-wrap: wrap;
-        }
         .add input {
-          flex-basis: 100%;
-        }
-        .add select {
-          flex: 1;
+          block-size: 44px;
         }
         .options {
           grid-template-columns: minmax(0, 1fr);
         }
         li.person {
-          gap: 10px;
+          gap: 8px;
         }
-        li.person small {
-          overflow-wrap: anywhere;
+        li.person select,
+        li.person > span.fixed {
+          inline-size: 118px;
         }
-        .url {
-          padding-inline-start: 10px;
+        li.person > span.no-remove {
+          inline-size: 44px;
+        }
+        select.input,
+        .options input,
+        .advanced select {
+          block-size: 44px;
+        }
+        .remove {
+          inline-size: 44px;
+          block-size: 44px;
+        }
+        .foot .check {
+          flex-basis: 100%;
+        }
+        .foot .button {
+          flex: 1;
         }
       }
     `,
@@ -399,6 +640,17 @@ export class OrtusDriveFile extends LitElement {
   @state() private needsReason = false;
   @state() private shareRole = "edit";
   @state() private labels: { id: string; name: string }[] = [];
+  /** Tell colleagues added that something was shared with them. */
+  @state() private notify = true;
+  @state() private advanced = false;
+  @state() private typing = "";
+  @state() private suggestions: Suggestion[] = [];
+  @state() private active = -1;
+  @state() private copied = false;
+  /** The people app is installed: its directory and groups suggest. */
+  private people: Promise<boolean> | null = null;
+  private groupList: { id: string; name: string; members: number }[] | null = null;
+  private suggestTimer = 0;
 
   private fileId(): string {
     return new URLSearchParams(location.search).get("file") ?? "";
@@ -436,43 +688,156 @@ export class OrtusDriveFile extends LitElement {
   private async openShare(): Promise<void> {
     this.error = "";
     this.needsReason = false;
+    this.typing = "";
+    this.suggestions = [];
+    this.copied = false;
     this.shares = await call<Shares>("GET", `/drive/items/${this.item!.id}/shares`);
     if (this.item!.role === "owner" && !this.labels.length) this.labels = (await call<{ labels: { id: string; name: string }[] }>("GET", "/drive/labels").catch(() => ({ labels: [] }))).labels;
+    this.people ??= call<{ apps: { id: string }[] }>("GET", "/apps")
+      .then((r) => r.apps.some((a) => a.id === "people"))
+      .catch(() => false);
     await this.updateComplete;
     this.renderRoot.querySelector<HTMLDialogElement>("dialog.share")?.showModal();
   }
 
+  /** Colleagues and groups matching what is typed, not yet in. */
+  private async suggest(): Promise<void> {
+    const q = this.typing.trim();
+    if (!q || !(await this.people)) {
+      this.suggestions = [];
+      return;
+    }
+    try {
+      const [found, groups] = await Promise.all([
+        call<{ people: { name: string; email: string }[] }>("GET", `/people/directory?q=${encodeURIComponent(q)}`),
+        this.groupList ? Promise.resolve({ groups: this.groupList }) : call<{ groups: { id: string; name: string; members: number }[] }>("GET", "/people/groups"),
+      ]);
+      this.groupList = groups.groups;
+      if (this.typing.trim() !== q) return;
+      const s = this.shares;
+      const inEmails = new Set((s?.people ?? []).map((p) => p.email.toLowerCase()));
+      const inGroups = new Set((s?.groups ?? []).map((g) => g.group));
+      const lower = q.toLowerCase();
+      this.suggestions = [
+        ...found.people.filter((p) => !inEmails.has(p.email.toLowerCase())).slice(0, 6).map((p): Suggestion => ({ kind: "person", name: p.name, email: p.email })),
+        ...groups.groups.filter((g) => !inGroups.has(g.id) && g.name.toLowerCase().includes(lower)).slice(0, 3).map((g): Suggestion => ({ kind: "group", ...g })),
+      ];
+      this.active = this.suggestions.length ? 0 : -1;
+    } catch {
+      this.suggestions = [];
+    }
+  }
+
+  private onFinderKey(e: KeyboardEvent): void {
+    const n = this.suggestions.length;
+    if (e.key === "ArrowDown" && n) {
+      e.preventDefault();
+      this.active = (this.active + 1) % n;
+    } else if (e.key === "ArrowUp" && n) {
+      e.preventDefault();
+      this.active = (this.active - 1 + n) % n;
+    } else if (e.key === "Escape" && n) {
+      // Only the suggestions close, not the dialog.
+      e.preventDefault();
+      e.stopPropagation();
+      this.suggestions = [];
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const picked = this.active >= 0 ? this.suggestions[this.active] : undefined;
+      void (picked ? this.pickSuggestion(picked) : this.addPerson(e));
+    }
+  }
+
+  private async pickSuggestion(s: Suggestion): Promise<void> {
+    if (await this.share(s.kind === "group" ? { group: s.id } : { email: s.email })) this.renderRoot.querySelector<HTMLInputElement>("input.who")?.focus();
+  }
+
   private async addPerson(e: Event): Promise<void> {
     e.preventDefault();
-    const input = this.renderRoot.querySelector<HTMLInputElement>("input.who")!;
-    const who = input.value.trim();
+    const who = this.typing.trim();
     if (!who) return;
+    await this.share({ email: who });
+  }
+
+  /** Shares with an address or a group, in the role for people added. */
+  private async share(target: { email: string } | { group: string }): Promise<boolean> {
     try {
-      this.shares = await call<Shares>("POST", `/drive/items/${this.item!.id}/shares`, { email: who, role: this.shareRole, reason: this.reason || undefined });
-      input.value = "";
+      const typed = this.typing;
+      this.shares = await call<Shares>("POST", `/drive/items/${this.item!.id}/shares`, { ...target, role: this.shareRole, notify: this.notify, reason: this.reason || undefined });
+      // What was typed since stays.
+      if (this.typing === typed) this.typing = "";
+      this.suggestions = [];
+      this.active = -1;
       this.needsReason = false;
       this.reason = "";
       this.error = "";
+      return true;
     } catch (err) {
-      if (err instanceof ApiError && err.code === "needs_reason") this.needsReason = true;
+      this.reasonNeeded(err);
+      this.error = err instanceof ApiError ? err.message : String(err);
+      return false;
+    }
+  }
+
+  /** A new role for someone who has access: shared again, quietly. */
+  private async changeRole(e: Event, target: { email: string } | { group: string }, was: string): Promise<void> {
+    const select = e.target as HTMLSelectElement;
+    try {
+      this.shares = await call<Shares>("POST", `/drive/items/${this.item!.id}/shares`, { ...target, role: select.value, notify: false, reason: this.reason || undefined });
+      this.error = "";
+    } catch (err) {
+      select.value = was;
+      this.reasonNeeded(err);
       this.error = err instanceof ApiError ? err.message : String(err);
     }
   }
 
-  private async makeLink(options: { expiresAt?: number | null; password?: string; noDownload?: boolean }): Promise<void> {
+  /** A label that warns asks for a reason, which is under Advanced. */
+  private reasonNeeded(err: unknown): void {
+    if (err instanceof ApiError && err.code === "needs_reason") {
+      this.needsReason = true;
+      this.advanced = true;
+    }
+  }
+
+  private async makeLink(options: { expiresAt?: number | null; password?: string; noDownload?: boolean }): Promise<boolean> {
     try {
       const link = this.shares?.link;
       if (link) {
         // The link stays; only its settings change.
         this.shares = await call<Shares>("PATCH", `/drive/shares/${link.share}`, { expiresAt: options.expiresAt === undefined ? undefined : (options.expiresAt ?? 0), password: options.password, noDownload: options.noDownload });
         this.error = "";
-        return;
+        return true;
       }
       this.shares = await call<Shares>("POST", `/drive/items/${this.item!.id}/link`, { expiresAt: options.expiresAt ?? this.shares?.link?.expiresAt ?? null, password: options.password, noDownload: options.noDownload ?? this.shares?.link?.noDownload ?? false, reason: this.reason || undefined });
       this.error = "";
+      return true;
     } catch (err) {
-      if (err instanceof ApiError && err.code === "needs_reason") this.needsReason = true;
+      this.reasonNeeded(err);
       this.error = err instanceof ApiError ? err.message : String(err);
+      return false;
+    }
+  }
+
+  /** The link switch: on makes the link, off stops it. */
+  private async switchLink(e: Event): Promise<void> {
+    const input = e.target as HTMLInputElement;
+    const on = input.checked;
+    const done = on ? await this.makeLink({}) : this.shares?.link ? await this.unshare(this.shares.link.share) : true;
+    // Refused: the switch goes back (the state did not change).
+    if (!done) input.checked = !on;
+  }
+
+  /** The link anyone may use, or else this item's address for those with access. */
+  private async copyLink(): Promise<void> {
+    const item = this.item!;
+    const url = this.shares?.link?.url ?? `${location.origin}${item.kind === "folder" ? `/drive?folder=${encodeURIComponent(item.id)}` : item.mime === "application/vnd.ortus.doc" ? `/docs?doc=${encodeURIComponent(item.id)}` : `/drive?file=${encodeURIComponent(item.id)}`}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      this.copied = true;
+      window.setTimeout(() => (this.copied = false), 3000);
+    } catch {
+      this.error = url;
     }
   }
 
@@ -486,11 +851,14 @@ export class OrtusDriveFile extends LitElement {
     }
   }
 
-  private async unshare(share: string): Promise<void> {
+  private async unshare(share: string): Promise<boolean> {
     try {
       this.shares = await call<Shares>("DELETE", `/drive/shares/${share}`);
+      this.error = "";
+      return true;
     } catch (err) {
       this.error = err instanceof ApiError ? err.message : String(err);
+      return false;
     }
   }
 
@@ -546,59 +914,132 @@ export class OrtusDriveFile extends LitElement {
 
   private renderShare(item: Item) {
     const s = this.shares;
-    const roles: [string, Parameters<typeof t>[1]][] = [
-      ["view", "canView"],
-      ["comment", "canComment"],
-      ["edit", "canEdit"],
-    ];
+    const roleName = (r: string) => t(this.localize, ROLES.find(([id]) => id === r)?.[1] ?? "canView");
+    const roleSelect = (who: string, role: string, target: { email: string } | { group: string }) =>
+      html`<select class="input" aria-label=${t(this.localize, "accessFor", { who })} @change=${(e: Event) => this.changeRole(e, target, role)}>
+        ${ROLES.map(([r, key]) => html`<option value=${r} ?selected=${r === role}>${t(this.localize, key)}</option>`)}
+      </select>`;
     const day = (ms: number | null) => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
+    const open = this.suggestions.length > 0;
     return html`<dialog class="share" aria-label=${t(this.localize, "shareNamed", { name: item.name })}>
       ${s
         ? html`<form method="dialog" @submit=${(e: SubmitEvent) => e.submitter && (e.submitter as HTMLButtonElement).value !== "done" && e.preventDefault()}>
-            <h2>${t(this.localize, "shareNamed", { name: item.name })}</h2>
-            <div class="add">
-              <input class="input who" type="email" placeholder=${t(this.localize, "addPeople")} aria-label=${t(this.localize, "addPeople")} @keydown=${(e: KeyboardEvent) => e.key === "Enter" && this.addPerson(e)} />
-              <select class="input" aria-label=${t(this.localize, "role")} .value=${this.shareRole} @change=${(e: Event) => (this.shareRole = (e.target as HTMLSelectElement).value)}>
-                ${roles.map(([r, key]) => html`<option value=${r} ?selected=${r === this.shareRole}>${t(this.localize, key)}</option>`)}
-              </select>
-              <button type="button" class="button" @click=${this.addPerson}>${t(this.localize, "add")}</button>
+            <h2 dir="auto">${t(this.localize, "shareNamed", { name: item.name })}</h2>
+            <div class="finder">
+              <label for="share-who">${t(this.localize, "addPeople")}</label>
+              <div class="add">
+                <input
+                  id="share-who"
+                  class="input who"
+                  type="text"
+                  autocomplete="off"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded=${open ? "true" : "false"}
+                  aria-controls="share-suggestions"
+                  aria-activedescendant=${open && this.active >= 0 ? `share-option-${this.active}` : nothing}
+                  .value=${this.typing}
+                  @input=${(e: Event) => {
+                    this.typing = (e.target as HTMLInputElement).value;
+                    window.clearTimeout(this.suggestTimer);
+                    this.suggestTimer = window.setTimeout(() => void this.suggest(), 150);
+                  }}
+                  @keydown=${this.onFinderKey}
+                  @blur=${() => window.setTimeout(() => (this.suggestions = []), 150)}
+                />
+                <button type="button" class="button" @click=${this.addPerson}>${t(this.localize, "add")}</button>
+              </div>
+              ${open
+                ? html`<ul id="share-suggestions" role="listbox" aria-label=${t(this.localize, "suggestions")}>
+                    ${this.suggestions.map(
+                      (g, i) => html`<li
+                        id="share-option-${i}"
+                        role="option"
+                        aria-selected=${i === this.active ? "true" : "false"}
+                        @mousedown=${(e: Event) => {
+                          e.preventDefault();
+                          void this.pickSuggestion(g);
+                        }}
+                      >
+                        ${g.kind === "group"
+                          ? html`<span class="avatar group" aria-hidden="true">G</span><span dir="auto">${g.name}</span><small>${t(this.localize, "groupOf", { count: g.members })}</small>`
+                          : html`<span class="avatar" aria-hidden="true">${initials(g.name || g.email)}</span><span dir="auto">${g.name || g.email}</span><small dir="auto">${g.email}</small>`}
+                      </li>`,
+                    )}
+                  </ul>`
+                : nothing}
             </div>
-            ${this.needsReason ? html`<label class="field">${t(this.localize, "reason")}<input class="input" .value=${this.reason} @input=${(e: Event) => (this.reason = (e.target as HTMLInputElement).value)} /></label>` : nothing}
             ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
-            <ul aria-label=${t(this.localize, "whoHasAccess")}>
-              ${s.people.map(
+            <ul aria-label=${t(this.localize, "peopleWithAccess")}>
+              ${repeat(
+                s.people,
+                (p) => p.share ?? `owner-${p.email}`,
                 (p) => html`<li class="person">
-                  <span class="avatar" aria-hidden="true">${(p.name || p.email).slice(0, 2).toUpperCase()}</span>
-                  <span>${p.you ? t(this.localize, "you") : p.name}<small>${p.email}</small></span>
-                  ${p.role === "owner" ? html`<small>${t(this.localize, "ownerRole")}</small>` : html`<small>${t(this.localize, roles.find(([r]) => r === p.role)?.[1] ?? "canView")}</small>${p.share ? html`<button type="button" class="button small" aria-label=${t(this.localize, "removeAccess", { who: p.name })} @click=${() => this.unshare(p.share!)}>×</button>` : nothing}`}
+                  <span class="avatar ${p.role === "owner" ? "owner" : ""}" aria-hidden="true">${initials(p.name || p.email)}</span>
+                  <span><span dir="auto">${p.you ? t(this.localize, "you") : p.name}</span><small dir="auto">${p.email}</small></span>
+                  ${p.role === "owner"
+                    ? html`<span class="fixed">${t(this.localize, "ownerRole")}</span><span class="no-remove"></span>`
+                    : p.share && !p.you
+                      ? html`${roleSelect(p.name, p.role, { email: p.email })}<button type="button" class="remove" aria-label=${t(this.localize, "removeAccess", { who: p.name })} @click=${() => this.unshare(p.share!)}>×</button>`
+                      : html`<span class="fixed">${roleName(p.role)}</span><span class="no-remove"></span>`}
                 </li>`,
               )}
-              ${s.groups.map((g) => html`<li class="person"><span class="avatar" aria-hidden="true">${g.name.slice(0, 2).toUpperCase()}</span><span>${g.name}</span><small>${t(this.localize, roles.find(([r]) => r === g.role)?.[1] ?? "canView")}</small><button type="button" class="button small" aria-label=${t(this.localize, "removeAccess", { who: g.name })} @click=${() => this.unshare(g.share)}>×</button></li>`)}
-              ${s.outside.map((o) => html`<li class="person"><span class="avatar" aria-hidden="true">${o.email.slice(0, 2).toUpperCase()}</span><span>${o.email}<small>${t(this.localize, "personalLink")}</small></span><small>${t(this.localize, "canView")}</small><button type="button" class="button small" aria-label=${t(this.localize, "removeAccess", { who: o.email })} @click=${() => this.unshare(o.share)}>×</button></li>`)}
+              ${repeat(
+                s.groups,
+                (g) => g.share,
+                (g) => html`<li class="person">
+                  <span class="avatar group" aria-hidden="true">G</span>
+                  <span><span dir="auto">${g.name}</span><small>${t(this.localize, "groupLabel")}</small></span>
+                  ${roleSelect(g.name, g.role, { group: g.group })}
+                  <button type="button" class="remove" aria-label=${t(this.localize, "removeAccess", { who: g.name })} @click=${() => this.unshare(g.share)}>×</button>
+                </li>`,
+              )}
+              ${s.outside.map(
+                (o) => html`<li class="person">
+                  <span class="avatar outside" aria-hidden="true">${initials(o.email)}</span>
+                  <span><span dir="auto">${o.email}</span><small class="outside">${t(this.localize, "outsideAt", { domain: o.email.split("@")[1] ?? "" })}</small></span>
+                  <span class="fixed">${t(this.localize, "canView")}</span>
+                  <button type="button" class="remove" aria-label=${t(this.localize, "removeAccess", { who: o.email })} @click=${() => this.unshare(o.share)}>×</button>
+                </li>`,
+              )}
             </ul>
-            <section class="linkbox" aria-label=${t(this.localize, "linkSharing")}>
-              <div class="head"><strong>${t(this.localize, "linkSharing")}</strong>${s.link ? html`<span class="anyone">${t(this.localize, "anyoneWithLink")}</span>` : nothing}</div>
+            <section class="linkbox" aria-labelledby="link-head">
+              <div class="head">
+                <h3 id="link-head">${t(this.localize, "anyoneWithLink")}</h3>
+                <label class="switch"><input type="checkbox" role="switch" aria-labelledby="link-head" .checked=${!!s.link} @change=${this.switchLink} /><span aria-hidden="true">${s.link ? t(this.localize, "on") : t(this.localize, "off")}</span></label>
+              </div>
               ${s.link
-                ? html`<div class="url"><span>${s.link.url.replace(/^https?:\/\//, "")}</span><button type="button" class="button small" @click=${() => navigator.clipboard?.writeText(s.link!.url)}>${t(this.localize, "copy")}</button></div>
+                ? html`<div class="url"><span>${s.link.url.replace(/^https?:\/\//, "")}</span></div>
                     <div class="options">
-                      <label>${t(this.localize, "access")}<span>${t(this.localize, "viewOnly")}</span></label>
                       <label>${t(this.localize, "expiresLabel")}<input type="date" .value=${day(s.link.expiresAt)} @change=${(e: Event) => this.makeLink({ expiresAt: Date.parse(`${(e.target as HTMLInputElement).value}T23:59:59`) || null })} /></label>
-                      <label>${t(this.localize, "password")}<input type="password" minlength="8" placeholder=${s.link.password ? t(this.localize, "on") : t(this.localize, "off")} @change=${(e: Event) => this.makeLink({ password: (e.target as HTMLInputElement).value })} /></label>
+                      <label>${t(this.localize, "password")}<input type="password" minlength="8" autocomplete="new-password" placeholder=${s.link.password ? t(this.localize, "on") : t(this.localize, "off")} @change=${(e: Event) => this.makeLink({ password: (e.target as HTMLInputElement).value })} /></label>
                     </div>
-                    <label class="check"><input type="checkbox" .checked=${s.link.noDownload} @change=${(e: Event) => this.makeLink({ noDownload: (e.target as HTMLInputElement).checked })} />${t(this.localize, "blockDownloads")}</label>
-                    <button type="button" class="button" @click=${() => this.unshare(s.link!.share)}>${t(this.localize, "stopLink")}</button>`
-                : html`<button type="button" class="button" @click=${() => this.makeLink({})}>${t(this.localize, "makeLink")}</button>`}
+                    <p class="note">${t(this.localize, s.link.noDownload ? "linkNoteNoDownload" : "linkNoteDownload")} ${t(this.localize, "openedTimes", { count: s.link.opened })}</p>`
+                : nothing}
             </section>
-            ${item.role === "owner" && this.labels.length
-              ? html`<label class="field">${t(this.localize, "label")}<select class="input" .value=${s.label ?? ""} @change=${(e: Event) => this.setLabel((e.target as HTMLSelectElement).value)}>
-                  <option value="" ?selected=${!s.label}>${t(this.localize, "defaultLabel")}</option>
-                  ${this.labels.map((l) => html`<option value=${l.id} ?selected=${l.id === s.label}>${l.name}</option>`)}
-                </select></label>`
-              : nothing}
+            <details class="advanced" ?open=${this.advanced} @toggle=${(e: Event) => (this.advanced = (e.target as HTMLDetailsElement).open)}>
+              <summary>${chevron()}${t(this.localize, "advanced")}</summary>
+              <div class="inside">
+                <label class="field">${t(this.localize, "roleForNew")}<select @change=${(e: Event) => (this.shareRole = (e.target as HTMLSelectElement).value)}>
+                  ${ROLES.map(([r, key]) => html`<option value=${r} ?selected=${r === this.shareRole}>${t(this.localize, key)}</option>`)}
+                </select></label>
+                ${item.role === "owner" && this.labels.length
+                  ? html`<label class="field">${t(this.localize, "label")}<select @change=${(e: Event) => this.setLabel((e.target as HTMLSelectElement).value)}>
+                      <option value="" ?selected=${!s.label}>${t(this.localize, "defaultLabel")}</option>
+                      ${this.labels.map((l) => html`<option value=${l.id} ?selected=${l.id === s.label}>${l.name}</option>`)}
+                    </select></label>`
+                  : nothing}
+                ${this.needsReason ? html`<label class="field">${t(this.localize, "reason")}<input class="input" .value=${this.reason} @input=${(e: Event) => (this.reason = (e.target as HTMLInputElement).value)} /></label>` : nothing}
+                ${s.link ? html`<label class="check"><input type="checkbox" .checked=${s.link.noDownload} @change=${(e: Event) => this.makeLink({ noDownload: (e.target as HTMLInputElement).checked })} />${t(this.localize, "blockDownloads")}</label>` : nothing}
+                ${s.label ? html`<p class="note">${t(this.localize, "label")}: ${s.label.toUpperCase()}</p>` : nothing}
+              </div>
+            </details>
             <div class="foot">
-              <small>${s.link ? t(this.localize, "openedTimes", { count: s.link.opened }) : ""}${s.label ? ` · ${s.label.toUpperCase()}` : ""}</small>
+              <label class="check"><input type="checkbox" .checked=${this.notify} @change=${(e: Event) => (this.notify = (e.target as HTMLInputElement).checked)} />${t(this.localize, "notifyPeople")}</label>
+              <button type="button" class="button" @click=${this.copyLink}>${t(this.localize, "copyLink")}</button>
               <button class="button primary" value="done">${t(this.localize, "done")}</button>
             </div>
+            <p class="copied" role="status">${this.copied ? t(this.localize, "linkCopied") : ""}</p>
           </form>`
         : nothing}
     </dialog>`;

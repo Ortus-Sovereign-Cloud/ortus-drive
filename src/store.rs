@@ -995,6 +995,28 @@ pub async fn effective_label(store: &dyn AsyncStore, item: &Item) -> StoreResult
     Ok(best.map(|(_, id)| id))
 }
 
+/// How many items (files and folders, not trashed) are directly in each
+/// of the given folders; a folder with none is left out.
+pub async fn child_counts(
+    store: &dyn AsyncStore,
+    folder_ids: &[String],
+) -> StoreResult<std::collections::HashMap<String, i64>> {
+    let mut out = std::collections::HashMap::new();
+    for chunk in folder_ids.chunks(256) {
+        let (list, values) = ortus_core::storage::any_of(1, chunk);
+        for r in store
+            .query(
+                &format!("SELECT parent_id, COUNT(*) FROM drive_items WHERE parent_id IN ({list}) AND trashed_at IS NULL GROUP BY parent_id"),
+                &values,
+            )
+            .await?
+        {
+            out.insert(r.text(0).unwrap_or_default().to_string(), r.int(1).unwrap_or(0));
+        }
+    }
+    Ok(out)
+}
+
 /// Everything in a folder, trashed or not.
 pub async fn children_all(store: &dyn AsyncStore, parent_id: &str) -> StoreResult<Vec<Item>> {
     Ok(store

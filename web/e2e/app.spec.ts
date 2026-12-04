@@ -18,7 +18,9 @@ for (const [code, texts, dir] of [["en", en, "ltr"], ["pl", pl, "ltr"], ["uk", u
     const drive = page.locator("ortus-drive-home");
     await expect(drive.getByRole("heading", { level: 1, name: texts.myDrive as string })).toBeVisible();
     await expect(drive.getByRole("button", { name: texts.upload as string, exact: true })).toBeVisible();
-    await expect(drive.getByRole("navigation").getByRole("button", { name: texts.trash as string })).toBeVisible();
+    await expect(drive.getByRole("button", { name: texts.new as string, exact: true })).toBeVisible();
+    await expect(drive.getByRole("navigation", { name: texts.drive as string }).getByRole("button", { name: texts.myDrive as string, exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(drive.getByRole("navigation", { name: texts.drive as string }).getByRole("button", { name: texts.trash as string })).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("dir", dir);
     expect(errors).toEqual([]);
   });

@@ -242,6 +242,14 @@ struct AddShare {
     /// For a link: when it stops working (Unix ms).
     #[serde(rename = "expiresAt")]
     expires_at: Option<i64>,
+    /// Whether a colleague hears of it in their notifications (on unless
+    /// false).
+    #[serde(default = "yes")]
+    notify: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn view() -> String {
@@ -387,7 +395,9 @@ async fn add(
                 json!({"person": user.id, "role": role.name()}),
             )
             .await;
-            shared_with(instance, &me.name, &user.id, &item).await;
+            if input.notify {
+                shared_with(instance, &me.name, &user.id, &item).await;
+            }
         }
         None => {
             // Outside: the policy decides; they get their own view link.
@@ -935,6 +945,8 @@ async fn shared_with_me(request: &Request, instance: &Arc<Instance>) -> Result<R
         )]);
         out.push(crate::api::item_json(item, Some(*role), &people, &me.id));
     }
+    let listed: Vec<Item> = items.iter().map(|(i, _)| i.clone()).collect();
+    crate::api::counted(instance, &mut out, &listed).await;
     Ok(ok(&json!({ "items": out })))
 }
 
@@ -1004,7 +1016,7 @@ pub fn routes() -> Vec<Route> {
     };
     vec![
         route(Method::Get, "/drive/items/:item/shares", "driveShares", "Who has a file or folder, and its link.", h_list as ortus_core::api::Handler),
-        route(Method::Post, "/drive/items/:item/shares", "driveShare", "Share with {email} (a colleague, or someone outside who gets a view link) or {group}, as {role}: view, comment or edit. The label policy decides; a warning needs {reason}.", h_add),
+        route(Method::Post, "/drive/items/:item/shares", "driveShare", "Share with {email} (a colleague, or someone outside who gets a view link) or {group}, as {role}: view, comment or edit; sharing again changes the role. A colleague is told in their notifications unless {notify} is false. The label policy decides; a warning needs {reason}.", h_add),
         route(Method::Post, "/drive/items/:item/link", "driveLink", "A link for anyone who has it, view only: {expiresAt, password, noDownload, reason}. Replaces the old one. The label policy decides.", h_link),
         route(Method::Delete, "/drive/shares/:share", "driveUnshare", "Take a share or link away.", h_remove),
         route(Method::Patch, "/drive/shares/:share", "driveChangeLink", "Change a link, keeping its address: {expiresAt (0 for none), password (empty for none), noDownload}.", h_change_link),
