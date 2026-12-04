@@ -140,6 +140,16 @@ fn shares_follow_the_label_rules() {
         );
         assert_eq!(200, status, "{name}: {shares}");
         assert_eq!(json!("comment"), shares["people"][1]["role"]);
+        // Marek hears of it, and it opens the folder.
+        let (_, notes) = marek.json("GET", "/notifications", None);
+        let note = &notes["items"][0];
+        assert_eq!(json!("share"), note["key"], "{name}: {notes}");
+        assert_eq!(json!("Shelters"), note["args"]["what"], "{name}: {notes}");
+        assert_eq!(
+            json!(format!("/drive?folder={folder}")),
+            note["path"],
+            "{name}: {notes}"
+        );
         assert_eq!(
             200,
             marek

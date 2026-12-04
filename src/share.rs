@@ -387,6 +387,7 @@ async fn add(
                 json!({"person": user.id, "role": role.name()}),
             )
             .await;
+            shared_with(instance, &me.name, &user.id, &item).await;
         }
         None => {
             // Outside: the policy decides; they get their own view link.
@@ -429,6 +430,30 @@ async fn add(
         }
     }
     list_response(instance, &me.id, &item).await
+}
+
+/// Tells a colleague something was shared with them, in their
+/// notifications, opening where it is.
+async fn shared_with(instance: &Instance, who: &str, user: &str, item: &Item) {
+    let path = if item.kind == "folder" {
+        format!("/drive?folder={}", item.id)
+    } else if item.mime == "application/vnd.ortus.doc" {
+        format!("/docs?doc={}", item.id)
+    } else {
+        format!("/drive?file={}", item.id)
+    };
+    let notice = ortus_core::notify::Notice {
+        app: "drive",
+        kind: ortus_core::notify::Kind::Update,
+        title: &format!("{who} shared {} with you", item.name),
+        detail: "",
+        path: &path,
+        key: Some("share"),
+        args: json!({"who": who, "what": item.name}),
+    };
+    if let Err(e) = ortus_core::notify::add(instance.store.as_ref(), user, &notice).await {
+        eprintln!("ortus: drive: telling {user} of a share: {e}");
+    }
 }
 
 #[derive(Deserialize)]
